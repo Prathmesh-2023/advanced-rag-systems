@@ -10,7 +10,7 @@ __pycache__/
 .ipynb_checkpoints/
 
 # Vector stores
-chroma_db/
+chromadb/
 faiss_index/
 
 # IDE
