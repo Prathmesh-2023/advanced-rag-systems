@@ -22,7 +22,7 @@ load_dotenv()
 logging.basicConfig()
 logging.getLogger("langchain.retrievers.multiquery").setLevel(logging.INFO)
 
-# More messy and compress data
+# unstructured and complex data
 INFO_BURIED = [
     Document(
         page_content="""ACME AI SOLUTIONS - COMPANY HISTORY AND TECHNOLOGY STACK
@@ -167,6 +167,52 @@ TECH_DOCS = [
 ]
 
 
+def create_base_vectorstore():
+    """Create a basic vector store for demos."""
+    session = requests.Session()
+    api_key = os.getenv("JINA_API_KEY")
+    return Chroma.from_documents(
+        documents=TECH_DOCS,
+        embedding=JinaEmbeddings(
+            session=session,
+            jina_api_key=api_key,  # type: ignore
+            model_name="jina-embeddings-v2-base-en",
+        ),
+        collection_name="tech_docs",
+    )
+
+
+def demo_multi_query_retriever():
+    """Multi-Query Retriever generates multiple query perspectives."""
+
+    print("=" * 60)
+    print("MULTI-QUERY RETRIEVER")
+    print("Generates multiple perspectives on your question")
+    print("=" * 60)
+
+    vectorStore = create_base_vectorstore()
+    llm = ChatGroq(model="openai/gpt-oss-120b")
+
+    retreiver = MultiQueryRetriever.from_llm(
+        retriever=vectorStore.as_retriever(search_kwargs={"k": 2}), llm=llm
+    )
+
+    query = "What tools can I use to build AI application?"
+
+    print(f"\nOriginal Query: {query}")
+    print("\nThe retriever will generate multiple query variations...")
+    print("(Check INFO logs above for generated queries)\n")
+
+    # retreived document
+    docs = retreiver.invoke(query)
+
+    print(f"Retrieved {len(docs)} unique documents:")
+    for i, doc in enumerate(docs):
+        print(
+            f"\n{i+1}. [{doc.metadata.get('topic', 'N/A')}] {doc.page_content[:100]}..."
+        )
+
+
 def demo_parent_document_retriever():
     """Parent Document Retriever: small chunks for search, large for context."""
 
@@ -261,20 +307,6 @@ def demo_parent_document_retriever():
     print(f"Content preview: {parent_docs[0].page_content[:300]}...")
 
 
-def create_base_vectorstore():
-    """Create a basic vector store for demos."""
-    session = requests.Session()
-    api_key = os.getenv("JINA_API_KEY")
-    return Chroma.from_documents(
-        documents=INFO_BURIED,
-        embedding=JinaEmbeddings(
-            session=session,
-            jina_api_key=api_key,  # type: ignore
-            model_name="jina-embeddings-v2-base-en",
-        ),
-    )
-
-
 def demo_contextual_compression():
     """Contextual Compression extracts only relevant parts."""
 
@@ -313,5 +345,6 @@ def demo_contextual_compression():
 
 
 if __name__ == "__main__":
+    demo_multi_query_retriever()
     # demo_parent_document_retriever()
-    demo_contextual_compression()
+    # demo_contextual_compression()
