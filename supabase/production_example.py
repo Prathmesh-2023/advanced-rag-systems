@@ -1,6 +1,6 @@
 import os
 import requests
-from typing import Optional
+from typing import Any, Optional
 from dataclasses import dataclass, field
 from dotenv import load_dotenv
 from langchain_postgres import PGVector
@@ -108,3 +108,96 @@ say "I don't have enough information to answer that question."
     def add_documents(self, documents: list[Document]) -> list[str]:
         """Add documents to the vectorstore"""
         return self.vectorStore.add_documents(documents)
+
+    def search(
+        self, query: str, k: Optional[int] = None, filter_dict: Optional[dict] = None
+    ) -> list[tuple[Document, float]]:
+        """Search with Optional filtering"""
+
+        search_kwargs: dict[str, Any] = {"k": k or self.config.default_k}
+        if filter_dict:
+            search_kwargs["filter"] = filter_dict
+
+        return self.vectorStore.similarity_search_with_score(
+            query=query, **search_kwargs
+        )
+
+    def ask(self, question: str) -> str:
+        """Ask a question using RAG"""
+        return self.chain.invoke(question)
+
+    def ask_with_sources(self, question: str) -> dict:
+        """Ask a question and return sources"""
+        # Get relevant documents
+        docs_with_scores = self.search(question)
+
+        # Generate answer
+        answer = self.ask(question)
+
+        return {
+            "answer": answer,
+            "sources": [
+                {
+                    "content": doc.page_content,
+                    "metadata": doc.metadata,
+                    "similarity": score,
+                }
+                for doc, score in docs_with_scores
+            ],
+        }
+
+
+def main():
+    print("=" * 60)
+    print("Production RAG Service Demo")
+    print("=" * 60)
+
+    # Initialize service
+    print("\n🚀 Initializing RAG service...")
+
+    service = RAGService()
+
+    print("✅ Service ready!")
+
+    # Add sample documents
+    print("\n📄 Adding sample documents...")
+    sample_docs = [
+        Document(
+            page_content="pgvector is a PostgreSQL extension for vector similarity search. It supports exact and approximate nearest neighbor search.",
+            metadata={"source": "docs", "topic": "pgvector"},
+        ),
+        Document(
+            page_content="HNSW indexes provide fast approximate nearest neighbor search with configurable accuracy through ef_search parameter.",
+            metadata={"source": "docs", "topic": "indexing"},
+        ),
+        Document(
+            page_content="For production deployments, use connection pooling to efficiently manage database connections and avoid exhausting limits.",
+            metadata={"source": "best-practices", "topic": "production"},
+        ),
+    ]
+
+    ids = service.add_documents(sample_docs)
+    print(f"✅ Added {len(ids)} documents")
+
+    # Test search
+    print("\n🔍 Testing search...")
+    results = service.search("How do I make pgvector faster?", k=2)
+    for doc, score in results:
+        print(f"   Score: {score:.4f} - {doc.page_content[:50]}...")
+
+    # Test RAG
+    print("\n❓ Testing RAG...")
+    question = "What is pgvector and how do I use it?"
+    response = service.ask_with_sources(question)
+
+    print(f"\nQuestion: {question}")
+    print(f"\nAnswer: {response['answer']}")
+    print(f"\nSources used: {len(response['sources'])}")
+
+    print("\n" + "=" * 60)
+    print("✅ Production RAG service demo complete!")
+    print("=" * 60)
+
+
+if __name__ == "__main__":
+    main()
