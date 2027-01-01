@@ -1,6 +1,12 @@
 import logging
 import json
+import time
 from datetime import datetime, timezone
+from langchain_groq import ChatGroq
+from dotenv import load_dotenv
+from langsmith import traceable
+
+load_dotenv()
 
 
 class JSONFormatter(logging.Formatter):
@@ -14,6 +20,10 @@ class JSONFormatter(logging.Formatter):
             "module": record.module,
             "function": record.funcName,
         }
+
+        extra_data = getattr(record, "extra_data", None)
+        if extra_data:
+            log_obj.update(extra_data)
 
         return json.dumps(log_obj)
 
@@ -73,6 +83,55 @@ class MetricsCollector:
         }
 
 
+class InstrumentedLLM:
+    def __init__(self):
+        self.llm = ChatGroq(model="openai/gpt-oss-120b")
+        self.record = MetricsCollector()
+        self.logger = setup_logging()
+
+    @traceable(name="instrumented_invoke")
+    def invoke(self, query):
+        error = False
+        start_time = time.perf_counter()
+
+        try:
+            response = self.llm.invoke(query)
+
+            end_time = time.perf_counter()
+            latency_ms = (end_time - start_time) * 1000
+
+            if response.usage_metadata:
+                input_tokens = response.usage_metadata["input_tokens"]
+                output_tokens = response.usage_metadata["output_tokens"]
+            else:
+                input_tokens = output_tokens = 0
+
+            self.record.record_request(
+                latency_ms, input_tokens, output_tokens, error=False, cache_hit=False
+            )
+            self.logger.info(
+                "LLM request completed",
+                extra={
+                    "extra_data": {
+                        "latency_ms": round(latency_ms, 2),
+                        "input_tokens": input_tokens,
+                        "output_tokens": output_tokens,
+                        "status": "success",
+                    }
+                },
+            )
+
+            return response.content
+
+        except Exception:
+            end_time = time.perf_counter()
+            latency_ms = (end_time - start_time) * 1000
+
+            self.record.record_request(latency_ms, 0, 0, error=True, cache_hit=False)
+            self.logger.exception("LLM request failed")
+            raise
+
+
 def setup_logging(
     logger_name="langgraph_app",
     info=logging.INFO,
@@ -88,7 +147,31 @@ def setup_logging(
     return logger
 
 
+def demo_monitoring():
+    """Demonstrate monitoring."""
+
+    llm = InstrumentedLLM()
+
+    print("Monitoring Demo:\n")
+
+    queries = [
+        "What is Python?",
+        "Explain machine learning.",
+        "What is 2 + 2?",
+    ]
+
+    for query in queries:
+        result = llm.invoke(query)
+        print(f"Query: {query[:30]}... -> {result[:30]}...")
+
+    print("\nMetrics Summary:")
+    summary = llm.record.get_summary()
+    for key, value in summary.items():
+        print(f"  {key}: {value}")
+
+
 if __name__ == "__main__":
 
-    logger = setup_logging()
-    logger.info("LLM request completed")
+    # logger = setup_logging()
+    # logger.info("LLM request completed")
+    demo_monitoring()
